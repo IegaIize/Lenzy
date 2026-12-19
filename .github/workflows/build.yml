@@ -12,7 +12,7 @@ jobs:
       - name: Zipi ac ve listele
         run: |
           ls -la
-          unzip -o lenzy-native-v2.zip -d project
+          unzip -o lenzy-native-v3.zip -d project
           find project -type f | sort
       - name: APK derle
         run: |
