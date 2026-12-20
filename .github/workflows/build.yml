@@ -1,60 +1,68 @@
+
 name: APK Derle
 
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
 
 jobs:
-build:
-runs-on: ubuntu-latest
+  build:
+    runs-on: ubuntu-latest
 
-steps:
-  - name: Depoyu indir
-    uses: actions/checkout@v4
+    steps:
+      - name: Repoyu indir
+        uses: actions/checkout@v4
 
-  - name: Java 17 Kur
-    uses: actions/setup-java@v4
-    with:
-      distribution: temurin
-      java-version: '17'
+      - name: Java 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-  - name: Gradle 8.9 Kur
-    uses: gradle/actions/setup-gradle@v4
-    with:
-      gradle-version: '8.9'
+      - name: Gradle 8.7 kur
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
 
-  - name: ZIP dosyasini ac
-    run: |
-      set -e
-      mkdir -p project
-      unzip -o lenzy-native-v4.zip -d project
+      - name: ZIP dosyasini ac
+        shell: bash
+        run: |
+          set -e
+          mkdir -p project
+          test -f lenzy-native-v4.zip
+          unzip -o lenzy-native-v4.zip -d project
+          find project -type f | sort
 
-      echo "Proje dosyalari:"
-      find project -maxdepth 3 -type f | sort
+      - name: APK derle
+        shell: bash
+        run: |
+          set -o pipefail
+          touch build.log
 
-      test -f project/settings.gradle.kts
-      test -f project/app/build.gradle.kts
+          PROJECT_FILE=$(find project -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
 
-  - name: Gradle surumunu kontrol et
-    run: |
-      gradle --version
-      gradle --version | grep -F "Gradle 8.9"
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "HATA: settings.gradle bulunamadi!" | tee build.log
+            exit 1
+          fi
 
-  - name: APK derle
-    run: |
-      set -o pipefail
-      cd project
-      gradle --no-daemon assembleDebug --stacktrace 2>&1 | tee ../build.log
+          PROJECT_DIR=$(dirname "$PROJECT_FILE")
 
-  - name: APK dosyasini yukle
-    uses: actions/upload-artifact@v4
-    with:
-      name: lenzy-apk
-      path: project/app/build/outputs/apk/debug/app-debug.apk
-      if-no-files-found: error
+          echo "Proje: $PROJECT_DIR"
+          gradle -p "$PROJECT_DIR" assembleDebug --stacktrace 2>&1 | tee build.log
 
-  - name: Hata logunu yukle
-    if: always()
-    uses: actions/upload-artifact@v4
-    with:
-      name: lenzy-build-log
-      path: build.log
-      if-no-files-found: ignore
+      - name: APK yukle
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lenzy-apk
+          path: project/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Hata logunu yukle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn
