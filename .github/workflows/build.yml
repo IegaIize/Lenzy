@@ -1,27 +1,60 @@
 name: APK Derle
+
 on: [push, workflow_dispatch]
+
 jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.7' }
-      - name: Zipi ac ve listele
-        run: |
-          ls -la
-          unzip -o lenzy-native-v4.zip -d project
-          find project -type f | sort
-      - name: APK derle
-        run: |
-          cd project
-          gradle assembleDebug --stacktrace 2>&1 | tee ../build.log
-          test ${PIPESTATUS[0]} -eq 0
-      - uses: actions/upload-artifact@v4
-        with: { name: lenzy-apk, path: project/app/build/outputs/apk/debug/app-debug.apk }
-      - name: Hata logunu yukle
-        if: always()
-        uses: actions/upload-artifact@v4
-        with: { name: build-log, path: build.log } unutma burası böyle hata vermesin bak bana tüm kodu at
+build:
+runs-on: ubuntu-latest
+
+steps:
+  - name: Depoyu indir
+    uses: actions/checkout@v4
+
+  - name: Java 17 Kur
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
+
+  - name: Gradle 8.9 Kur
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: '8.9'
+
+  - name: ZIP dosyasini ac
+    run: |
+      set -e
+      mkdir -p project
+      unzip -o lenzy-native-v4.zip -d project
+
+      echo "Proje dosyalari:"
+      find project -maxdepth 3 -type f | sort
+
+      test -f project/settings.gradle.kts
+      test -f project/app/build.gradle.kts
+
+  - name: Gradle surumunu kontrol et
+    run: |
+      gradle --version
+      gradle --version | grep -F "Gradle 8.9"
+
+  - name: APK derle
+    run: |
+      set -o pipefail
+      cd project
+      gradle --no-daemon assembleDebug --stacktrace 2>&1 | tee ../build.log
+
+  - name: APK dosyasini yukle
+    uses: actions/upload-artifact@v4
+    with:
+      name: lenzy-apk
+      path: project/app/build/outputs/apk/debug/app-debug.apk
+      if-no-files-found: error
+
+  - name: Hata logunu yukle
+    if: always()
+    uses: actions/upload-artifact@v4
+    with:
+      name: lenzy-build-log
+      path: build.log
+      if-no-files-found: ignore
