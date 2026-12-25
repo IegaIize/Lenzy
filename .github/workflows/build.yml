@@ -1,68 +1,167 @@
-
-name: APK Derle
+name: Oyun Build (APK + Pages)
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: oyun-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  web:
+    name: Tarayıcı önizlemesi (Pages)
     runs-on: ubuntu-latest
-
     steps:
-      - name: Repoyu indir
-        uses: actions/checkout@v4
+      - name: Repoyu al
+        uses: actions/checkout@v7
 
-      - name: Java 17 kur
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Gradle 8.7 kur
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: ZIP dosyasini ac
+      - name: En yüksek sürümlü zip'i aç
+        id: extract
         shell: bash
         run: |
-          set -e
-          mkdir -p project
-          test -f lenzy-native-v4.zip
-          unzip -o lenzy-native-v4.zip -d project
-          find project -type f | sort
-
-      - name: APK derle
-        shell: bash
-        run: |
-          set -o pipefail
-          touch build.log
-
-          PROJECT_FILE=$(find project -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)
-
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "HATA: settings.gradle bulunamadi!" | tee build.log
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(oyun-v*.zip)
+          if [ "${#zips[@]}" -eq 0 ]; then
+            echo "::error::Repo kökünde oyun-v*.zip bulunamadı."
             exit 1
           fi
+          ZIP="$(printf '%s\n' "${zips[@]}" | sort -V | tail -n 1)"
+          VERSION="${ZIP#oyun-v}"
+          VERSION="${VERSION%.zip}"
+          echo "Seçilen zip: $ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          rm -rf project
+          mkdir -p project
+          unzip -q "$ZIP" -d project
+          if [ ! -f project/package.json ]; then
+            echo "::error::Zip kökünde package.json yok. Dosyalar zip'in kökünde olmalı, üst klasör olmamalı."
+            find project -maxdepth 2 -print
+            exit 1
+          fi
+          ls -la project
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-
-          echo "Proje: $PROJECT_DIR"
-          gradle -p "$PROJECT_DIR" assembleDebug --stacktrace 2>&1 | tee build.log
-
-      - name: APK yukle
-        if: success()
-        uses: actions/upload-artifact@v4
+      - name: Node 24 kur
+        uses: actions/setup-node@v7
         with:
-          name: lenzy-apk
-          path: project/**/build/outputs/apk/debug/*.apk
+          node-version: 24
+
+      - name: Bağımlılıkları kur
+        working-directory: project
+        run: npm install --no-audit --no-fund
+
+      - name: Web sürümünü derle
+        working-directory: project
+        run: npm run build
+
+      - name: Pages ayarla
+        uses: actions/configure-pages@v6
+
+      - name: Pages artifact yükle
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: project/dist
+
+  apk:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu al
+        uses: actions/checkout@v7
+
+      - name: En yüksek sürümlü zip'i aç
+        id: extract
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(oyun-v*.zip)
+          if [ "${#zips[@]}" -eq 0 ]; then
+            echo "::error::Repo kökünde oyun-v*.zip bulunamadı."
+            exit 1
+          fi
+          ZIP="$(printf '%s\n' "${zips[@]}" | sort -V | tail -n 1)"
+          VERSION="${ZIP#oyun-v}"
+          VERSION="${VERSION%.zip}"
+          echo "Seçilen zip: $ZIP"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          rm -rf project
+          mkdir -p project
+          unzip -q "$ZIP" -d project
+          if [ ! -f project/package.json ]; then
+            echo "::error::Zip kökünde package.json yok. Dosyalar zip'in kökünde olmalı, üst klasör olmamalı."
+            find project -maxdepth 2 -print
+            exit 1
+          fi
+          ls -la project
+
+      - name: Node 24 kur
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: JDK 21 kur
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK 37 kur
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.0 build-tools;37.0.0"
+
+      - name: Bağımlılıkları kur
+        working-directory: project
+        run: npm install --no-audit --no-fund
+
+      - name: Web sürümünü derle
+        working-directory: project
+        run: npm run build
+
+      - name: Android projesini oluştur
+        working-directory: project
+        run: |
+          npx cap add android
+          npx cap sync android
+          node scripts/patch-android.mjs
+
+      - name: Debug APK derle
+        working-directory: project/android
+        run: ./gradlew assembleDebug
+
+      - name: APK dosyasını hazırla
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp project/android/app/build/outputs/apk/debug/app-debug.apk oyun-debug.apk
+          ls -lh oyun-debug.apk
+
+      - name: APK artifact yükle
+        uses: actions/upload-artifact@v7
+        with:
+          name: oyun-apk-v${{ steps.extract.outputs.version }}
+          path: oyun-debug.apk
           if-no-files-found: error
+          retention-days: 30
 
-      - name: Hata logunu yukle
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: build.log
-          if-no-files-found: warn
+  deploy-pages:
+    name: Pages yayınla
+    needs: web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: GitHub Pages'e yayınla
+        id: deployment
+        uses: actions/deploy-pages@v5
